@@ -6,6 +6,9 @@
 ![ChromaDB](https://img.shields.io/badge/ChromaDB-VectorStore-orange)
 ![Google Gemini](https://img.shields.io/badge/LLM-Google%20Gemini-8E75B2)
 
+https://github.com/user-attachments/assets/174fc3fb-d7e4-4cdd-b584-fde92f194b13
+
+
 **FinInsight AI** is an all-in-one financial intelligence platform that combines real-time portfolio performance tracking with a Retrieval-Augmented Generation (RAG) assistant. Built with **FastAPI**, **Streamlit**, **SQLite/SQLAlchemy**, **ChromaDB**, and **Google Gemini**, it allows retail investors to track positions against live market data from Yahoo Finance and query financial documents with grounded AI answers.
 
 ---
