@@ -1,55 +1,126 @@
+import json
 from fastapi import APIRouter, Depends, HTTPException, status
-from app.db.models import User
-from app.core.security import get_current_user
-from app.schemas.rag_schemas import RAGQueryRequest, RAGQueryResponse, IngestResponse
-from app.services.rag_services import query_rag_pipeline, ingest_documents_from_directory
+from sqlalchemy.orm import Session
 
-# Initialize APIRouter with prefix and OpenAPI tags
+from app.db.models import (
+    RAGFeedback,
+    RAGInteraction,
+    User,
+    get_db,
+)
+from app.core.security import get_current_user
+from app.schemas.rag_schemas import (
+    RAGFeedbackRequest,
+    RAGFeedbackResponse,
+    RAGQueryRequest,
+    RAGQueryResponse,
+)
+from app.services.rag_services import (
+    ingest_documents_from_directory,
+    query_rag_pipeline,
+)
+
 rag_router = APIRouter(prefix="/rag", tags=["RAG Assistant"])
 
 
-@rag_router.post("/ingest", response_model=IngestResponse, status_code=status.HTTP_200_OK)
-def trigger_document_ingestion(current_user: User = Depends(get_current_user)):
-    """
-    Triggers ingestion of text/markdown financial filings in the ./docs directory into ChromaDB.
-    Protected endpoint requiring JWT authentication.
-    """
-    try:
-        # Updated directory path to point to './docs'
-        chunks = ingest_documents_from_directory("./docs")
-        return {"status": "success", "chunks_ingested": chunks}
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to ingest documents: {str(e)}"
-        )
-
-
-@rag_router.post("/query", response_model=RAGQueryResponse, status_code=status.HTTP_200_OK)
+@rag_router.post(
+    "/query",
+    response_model=RAGQueryResponse,
+    status_code=status.HTTP_200_OK,
+)
 def query_financial_rag(
     request: RAGQueryRequest,
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
-    """
-    Query financial filings and earnings notes stored in ChromaDB using Gemini AI.
-    Protected endpoint requiring JWT authentication.
-    """
     try:
-        rag_result = query_rag_pipeline(
+        result = query_rag_pipeline(
             query=request.query,
             ticker=request.ticker,
-            top_k=request.top_k
+            top_k=request.top_k,
         )
-        return rag_result
-    except ValueError as ve:
-        # Catch configuration or key-related errors cleanly (HTTP 400)
+
+        sources = [
+            {
+                "source": chunk["metadata"].get("source"),
+                "ticker": chunk["metadata"].get("ticker"),
+                "chunk_idx": chunk["metadata"].get("chunk_idx"),
+            }
+            for chunk in result.get("retrieved_context", [])
+        ]
+
+        interaction = RAGInteraction(
+            user_id=current_user.id,
+            query=result["query"],
+            answer=result["answer"],
+            status=result.get("status", "answered"),
+            retrieved_sources=json.dumps(sources),
+        )
+        db.add(interaction)
+        db.commit()
+        db.refresh(interaction)
+
+        result["response_id"] = interaction.id
+        return result
+
+    except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(ve)
+            detail=str(exc),
         )
-    except Exception as e:
-        # Catch unexpected pipeline runtime errors (HTTP 500)
+    except HTTPException:
+        raise
+    except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"RAG execution error: {str(e)}"
+            detail=f"RAG execution error: {exc}",
         )
+
+
+@rag_router.post(
+    "/feedback",
+    response_model=RAGFeedbackResponse,
+)
+def submit_rag_feedback(
+    request: RAGFeedbackRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    interaction = (
+        db.query(RAGInteraction)
+        .filter(
+            RAGInteraction.id == request.response_id,
+            RAGInteraction.user_id == current_user.id,
+        )
+        .first()
+    )
+
+    if not interaction:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Response not found.",
+        )
+
+    existing = (
+        db.query(RAGFeedback)
+        .filter(RAGFeedback.interaction_id == interaction.id)
+        .first()
+    )
+    if existing:
+        existing.rating = request.rating
+        existing.reason = request.reason
+    else:
+        db.add(
+            RAGFeedback(
+                interaction_id=interaction.id,
+                user_id=current_user.id,
+                rating=request.rating,
+                reason=request.reason,
+            )
+        )
+
+    db.commit()
+    return {
+        "status": "saved",
+        "interaction_id": interaction.id,
+    }

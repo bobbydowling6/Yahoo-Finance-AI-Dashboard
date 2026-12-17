@@ -444,62 +444,174 @@ with tab_rag:
 
     col_query, col_filter = st.columns([3, 1])
     with col_filter:
-        ticker_filter = st.text_input("Filter Ticker (Optional)", placeholder="e.g., AAPL")
+        ticker_filter = st.text_input(
+            "Filter Ticker (Optional)",
+            placeholder="e.g., AAPL",
+        )
         top_k = st.slider("Context Chunks", min_value=1, max_value=8, value=4)
 
     with col_query:
-        query_text = st.text_area("Your Question", placeholder="Can you describe what Apple does as a company?")
+        query_text = st.text_area(
+            "Your Question",
+            placeholder="Can you describe what Apple does as a company?",
+        )
 
     if st.button("Ask Assistant 🤖", type="primary"):
         if not query_text.strip():
             st.warning("Please enter a question.")
         else:
-            with st.spinner("Searching vector store and generating answer with Gemini..."):
-                payload = {
-                    "query": query_text,
-                    "ticker": ticker_filter.strip().upper() if ticker_filter.strip() else None,
-                    "top_k": top_k,
-                }
-                try:
-                    res = requests.post(
+            st.session_state.pop("rag_result", None)
+
+            payload = {
+                "query": query_text.strip(),
+                "ticker": ticker_filter.strip().upper() or None,
+                "top_k": top_k,
+            }
+
+            try:
+                with st.spinner("Searching documents and generating an answer..."):
+                    response = requests.post(
                         f"{BACKEND_URL}/rag/query",
                         json=payload,
                         headers=get_auth_headers(),
-                        timeout=15,
+                        timeout=30,
                     )
 
-                    if res.status_code == 200:
-                        rag_data = res.json()
-                        st.subheader("Answer")
-                        st.write(rag_data.get("answer", "No answer returned."))
+                if response.status_code == 200:
+                    st.session_state.rag_result = response.json()
+                else:
+                    try:
+                        detail = response.json().get("detail", response.text)
+                    except ValueError:
+                        detail = response.text
+                    st.error(f"Error querying the assistant: {detail}")
 
-                        # Robust Chunk Rendering
-                        retrieved_chunks = rag_data.get("retrieved_context", [])
-                        st.divider()
-                        with st.expander("🔍 View Retrieved Document Chunks", expanded=False):
-                            if not retrieved_chunks:
-                                st.info("No reference document chunks were retrieved from ChromaDB for this query.")
-                            else:
-                                for idx, chunk in enumerate(retrieved_chunks, 1):
-                                    content = (
-                                        chunk.get("content") 
-                                        or chunk.get("text") 
-                                        or chunk.get("document", "No chunk text available")
-                                    )
-                                    metadata = chunk.get("metadata", {})
-                                    source = metadata.get("source", "Unknown Source")
-                                    ticker_meta = metadata.get("ticker", "N/A")
-                                    chunk_idx = metadata.get("chunk_idx", "N/A")
+            except requests.exceptions.RequestException:
+                st.error("Could not connect to the RAG backend service.")
 
-                                    st.markdown(
-                                        f"**Chunk #{idx}** | 📄 Source: `{source}` | 📈 Ticker: `{ticker_meta}` | 🔢 Index: `{chunk_idx}`"
-                                    )
-                                    st.info(content)
+    rag_data = st.session_state.get("rag_result")
+
+    if rag_data:
+        rag_status = rag_data.get("status", "answered")
+        answer = rag_data.get("answer", "No answer returned.")
+
+        if rag_status == "clarification_needed":
+            st.warning(
+                rag_data.get(
+                    "clarification_question",
+                    "Please clarify which company or information you mean.",
+                )
+            )
+            st.write(answer)
+        elif rag_status == "insufficient_evidence":
+            st.info(answer)
+        else:
+            st.subheader("Answer")
+            st.write(answer)
+
+        citations = rag_data.get("citations", [])
+        if citations:
+            st.markdown("**Sources cited in the answer**")
+            for citation in citations:
+                citation_id = citation.get("id", "Source")
+                source = citation.get("source", "Unknown source")
+                ticker = citation.get("ticker", "N/A")
+                st.write(f"[{citation_id}] {source} (ticker: {ticker})")
+
+        retrieved_chunks = rag_data.get("retrieved_context", [])
+        with st.expander("🔍 View Retrieved Document Chunks", expanded=False):
+            if not retrieved_chunks:
+                st.info("No reference document chunks were retrieved.")
+            else:
+                for index, chunk in enumerate(retrieved_chunks, start=1):
+                    metadata = chunk.get("metadata") or {}
+                    content = (
+                        chunk.get("content")
+                        or chunk.get("text")
+                        or chunk.get("document")
+                        or "No chunk text available."
+                    )
+                    source = metadata.get("source", "Unknown source")
+                    ticker = metadata.get("ticker", "N/A")
+                    chunk_idx = metadata.get("chunk_idx", "N/A")
+
+                    st.markdown(
+                        f"**S{index}** | Source: `{source}` | "
+                        f"Ticker: `{ticker}` | Chunk: `{chunk_idx}`"
+                    )
+                    st.write(content)
+
+        response_id = rag_data.get("response_id")
+        if response_id is not None:
+            st.divider()
+            st.markdown("**Was this response helpful?**")
+
+            reason = st.text_input(
+                "Optional feedback",
+                max_chars=500,
+                key=f"rag_feedback_reason_{response_id}",
+            )
+
+            helpful_col, not_helpful_col = st.columns(2)
+            rating = None
+
+            if helpful_col.button(
+                "👍 Helpful",
+                key=f"rag_helpful_{response_id}",
+            ):
+                rating = "helpful"
+            elif not_helpful_col.button(
+                "👎 Not helpful",
+                key=f"rag_not_helpful_{response_id}",
+            ):
+                rating = "not_helpful"
+
+            feedback_key = f"rag_feedback_status_{response_id}"
+
+            if rating:
+                try:
+                    feedback_response = requests.post(
+                        f"{BACKEND_URL}/rag/feedback",
+                        json={
+                            "response_id": response_id,
+                            "rating": rating,
+                            "reason": reason.strip() or None,
+                        },
+                        headers=get_auth_headers(),
+                        timeout=5,
+                    )
+
+                    if feedback_response.status_code == 200:
+                        st.session_state[feedback_key] = (
+                            "success",
+                            "Thanks, your feedback was saved.",
+                        )
                     else:
-                        st.error(f"Error querying RAG assistant: {res.text}")
-                except requests.exceptions.RequestException:
-                    st.error("Could not connect to the RAG backend service.")
+                        try:
+                            detail = feedback_response.json().get(
+                                "detail",
+                                feedback_response.text,
+                            )
+                        except ValueError:
+                            detail = feedback_response.text
+                        st.session_state[feedback_key] = (
+                            "error",
+                            f"Could not save feedback: {detail}",
+                        )
 
+                except requests.exceptions.RequestException:
+                    st.session_state[feedback_key] = (
+                        "error",
+                        "Could not connect to the feedback service.",
+                    )
+
+            feedback_status = st.session_state.get(feedback_key)
+            if feedback_status:
+                level, message = feedback_status
+                if level == "success":
+                    st.success(message)
+                else:
+                    st.error(message)
 
 # =====================================================================
 # TAB 4: DOCUMENT INGESTION

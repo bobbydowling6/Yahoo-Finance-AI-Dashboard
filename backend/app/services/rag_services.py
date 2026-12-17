@@ -15,7 +15,7 @@ PROJECT_ROOT = CURRENT_FILE.parents[2]
 # Global Constants & Configuration
 CHROMA_PATH = os.getenv("CHROMA_PATH", str(PROJECT_ROOT / "chroma_db"))
 MAX_RESULTS: int = int(os.environ.get("MAX_RESULTS", "3"))
-CONFIDENCE_THRESHOLD: float = float(os.environ.get("CONFIDENCE_THRESHOLD", "0.5"))
+RAG_MAX_DISTANCE: float = float(os.environ.get("RAG_MAX_DISTANCE", "0.5"))
 DEBUG: bool = os.environ.get("DEBUG", "false").lower() == "true"
 MODEL_NAME: str = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
 
@@ -141,58 +141,95 @@ def generate_with_fallback(client: genai.Client, user_prompt: str, system_instru
 
 
 def query_rag_pipeline(query: str, ticker: str | None = None, top_k: int = MAX_RESULTS) -> dict:
-    """Retrieves context from ChromaDB and generates an answer using Gemini."""
-    client = get_gemini_client()
-
-    where_clause = {"ticker": ticker.upper()} if ticker and ticker.strip() else None
+    """Retrieve supporting documents and generate a grounded answer."""
+    normalized_ticker = ticker.strip().upper() if ticker and ticker.strip() else None
+    where_clause = {"ticker": normalized_ticker} if normalized_ticker else None
 
     results = collection.query(
         query_texts=[query],
         n_results=top_k,
         where=where_clause,
+        include=["documents", "metadatas", "distances"],
     )
 
-    retrieved_docs = results.get("documents", [[]])[0]
-    retrieved_metadatas = results.get("metadatas", [[]])[0]
+    retrieved_docs = results.get("documents", [[]])[0] or []
+    retrieved_metadatas = results.get("metadatas", [[]])[0] or []
+    retrieved_distances = results.get("distances", [[]])[0] or []
+
+    retrieved_context = [
+        {"content": doc, "metadata": metadata or {}}
+        for doc, metadata in zip(retrieved_docs, retrieved_metadatas)
+    ]
+
+    def result(status: str, answer: str, clarification_question: str | None = None) -> dict:
+        return {
+            "query": query,
+            "answer": answer,
+            "status": status,
+            "clarification_question": clarification_question,
+            "retrieved_context": retrieved_context,
+        }
 
     if not retrieved_docs:
-        context_str = "No specific reference documents found in vector store."
-    else:
-        context_blocks = [
-            f"[Source: {meta.get('source', 'Unknown')} | Ticker: {meta.get('ticker', 'N/A')}]\n{doc}"
-            for doc, meta in zip(retrieved_docs, retrieved_metadatas)
-        ]
-        context_str = "\n\n---\n\n".join(context_blocks)
+        return result(
+            "insufficient_evidence",
+            "I couldn't find supporting information in the indexed documents.",
+        )
 
-    system_instruction = (
-        "You are an expert financial analyst assistant. Answer the user's question accurately based "
-        "primarily on the provided reference context documents. If the context does not contain the answer, "
-        "state that clearly and provide a general financial overview."
+    if len(retrieved_distances) != len(retrieved_docs):
+        raise RuntimeError("Vector search did not return a distance for every retrieved document.")
+
+    best_distance = min(float(distance) for distance in retrieved_distances)
+    if best_distance > RAG_MAX_DISTANCE:
+        return result(
+            "insufficient_evidence",
+            "The indexed documents I found may not be relevant enough to answer this question.",
+        )
+
+    matched_tickers = {
+        str(metadata.get("ticker", "")).upper()
+        for metadata in retrieved_metadatas
+        if metadata and metadata.get("ticker")
+        and str(metadata.get("ticker", "")).upper() != "GENERAL"
+    }
+    is_comparison = any(
+        term in query.lower()
+        for term in ("compare", "comparison", "versus", " vs ")
     )
 
+    if not normalized_ticker and len(matched_tickers) > 1 and not is_comparison:
+        return result(
+            "clarification_needed",
+            "The retrieved documents cover multiple companies.",
+            "Which company should I focus on?",
+        )
+
+    context_blocks = []
+    for index, (doc, metadata) in enumerate(
+        zip(retrieved_docs, retrieved_metadatas), start=1
+    ):
+        metadata = metadata or {}
+        context_blocks.append(
+            f"[Source S{index}: {metadata.get('source', 'Unknown')} | "
+            f"Ticker: {metadata.get('ticker', 'N/A')}]\n{doc}"
+        )
+
+    context_str = "\n\n---\n\n".join(context_blocks)
+    system_instruction = (
+        "You are a financial document assistant. Answer only using the supplied "
+        "reference context. Cite factual claims using source labels such as [S1]. "
+        "If the context does not support an answer, say that the indexed documents "
+        "do not contain enough information. Do not add general financial claims."
+    )
     user_prompt = f"""Financial Documents Context:
 {context_str}
 
 User Question: {query}
 """
 
-    # Call fallback generator with retries
+    client = get_gemini_client()
     answer_text = generate_with_fallback(client, user_prompt, system_instruction)
+    if not answer_text or not answer_text.strip():
+        raise RuntimeError("The language model returned an empty answer.")
 
-    return {
-        "query": query,
-        "answer": answer_text,
-        "retrieved_context": [
-            {"content": doc, "metadata": meta}
-            for doc, meta in zip(retrieved_docs, retrieved_metadatas)
-        ],
-    }
-
-
-if DEBUG:
-    api_key_status = "set" if os.getenv("GEMINI_API_KEY") else "not set"
-    print(f"🔍 DEBUG CONFIGURATION:")
-    print(f"  Gemini Key Status: {api_key_status}")
-    print(f"  Model: {MODEL_NAME}")
-    print(f"  Max Results: {MAX_RESULTS}")
-    print(f"  Threshold: {CONFIDENCE_THRESHOLD}")
+    return result("answered", answer_text.strip())

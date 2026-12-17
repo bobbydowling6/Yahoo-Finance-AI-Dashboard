@@ -92,6 +92,58 @@ https://github.com/user-attachments/assets/174fc3fb-d7e4-4cdd-b584-fde92f194b13
 | `GET` | `/health` | Application health check endpoint for container probes | ❌ |
 | `GET` | `/stats` | System status and vector store indexing statistics | ❌ |
 
+## RAG response behavior
+
+The RAG endpoint always returns an explicit status:
+
+| Status | Meaning |
+|---|---|
+| `answered` | Retrieval passed the configured distance check and produced an answer |
+| `clarification_needed` | Retrieved context spans multiple companies or another required value is ambiguous |
+| `insufficient_evidence` | No relevant indexed document was found |
+
+Source labels such as `[S1]` refer to entries in `retrieved_context`.
+The `RAG_MAX_DISTANCE` setting is a retrieval cutoff, not a model-generated probability.
+
+### Example request
+
+```bash
+curl -X POST http://localhost:8000/rag/query \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "What are SoFi'\''s principal financial services?",
+    "ticker": "SOFI",
+    "top_k": 4
+  }'
+
+### Example answered response
+{
+  "response_id": 42,
+  "query": "What are SoFi's principal financial services?",
+  "answer": "SoFi provides consumer financial services [S1].",
+  "status": "answered",
+  "clarification_question": null,
+  "citations": [
+    {
+      "id": "S1",
+      "source": "SOFI_overview.txt",
+      "ticker": "SOFI",
+      "chunk_idx": 0
+    }
+  ]
+}
+
+### Example feedback
+curl -X POST http://localhost:8000/rag/feedback \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "response_id": 42,
+    "rating": "helpful",
+    "reason": "Clear and concise"
+  }'
+
 ## 🚀 Getting Started
 
 ### Prerequisites
@@ -134,7 +186,7 @@ BACKEND_URL=http://localhost:8000
 
 ### Method 2: Docker Compose
 Alternatively, launch the entire application stack using Docker Compose:
-docker compose up --build -d
+docker compose up --build 
 
 Frontend Dashboard: http://localhost:8501
 FastAPI Docs (Swagger): http://localhost:8000/docs

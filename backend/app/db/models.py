@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey, create_engine
+from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey, Text, create_engine
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 
 DATABASE_URL = "sqlite:///./finance_app.db"
@@ -28,7 +28,45 @@ class Portfolio(Base):
     buy_price = Column(Float, nullable=False)
     added_at = Column(DateTime, default=datetime.utcnow)
 
-    owner = relationship("User", back_populates="portfolio_items")    
+    owner = relationship("User", back_populates="portfolio_items")  
+
+class RAGInteraction(Base):
+    __tablename__ = "rag_interactions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    query = Column(Text, nullable=False)
+    answer = Column(Text, nullable=False)
+    status = Column(String, nullable=False)
+    retrieved_sources = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    owner = relationship("User")
+    feedback = relationship(
+        "RAGFeedback",
+        back_populates="interaction",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
+
+
+class RAGFeedback(Base):
+    __tablename__ = "rag_feedback"
+
+    id = Column(Integer, primary_key=True, index=True)
+    interaction_id = Column(
+        Integer,
+        ForeignKey("rag_interactions.id"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    rating = Column(String, nullable=False)
+    reason = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    interaction = relationship("RAGInteraction", back_populates="feedback")      
 
 def get_db():
     db = SessionLocal()

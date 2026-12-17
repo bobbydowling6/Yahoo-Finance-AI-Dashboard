@@ -15,7 +15,6 @@ services:
       - ./backend:/app
       # 2. Specific file and folder overrides
       - ./backend/chroma_db:/app/chroma_db
-      - ./backend/app.db:/app/app.db
       - ./config.toml:/app/config.toml
       # 3. Host ./docs mapped to /app/docs
       - ./docs:/app/docs

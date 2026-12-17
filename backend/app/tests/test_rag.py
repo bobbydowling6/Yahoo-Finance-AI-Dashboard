@@ -149,3 +149,100 @@ def test_rag_query_success_with_mock(authenticated_client):
         data = response.json()
         assert "SoFi Technologies, Inc. provides" in data["answer"]
         assert len(data["retrieved_context"]) == 1
+
+@patch("app.api.rag_router.query_rag_pipeline")
+def test_rag_insufficient_evidence(mock_pipeline, authenticated_client):
+    mock_pipeline.return_value = {
+        "response_id": None,
+        "query": "What did a nonexistent company earn?",
+        "answer": "I couldn't find supporting information.",
+        "status": "insufficient_evidence",
+        "clarification_question": None,
+        "citations": [],
+        "retrieved_context": [],
+    }
+
+    response = authenticated_client.post(
+        "/rag/query",
+        json={"query": "What did a nonexistent company earn?"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "insufficient_evidence"
+    assert response.json()["retrieved_context"] == []
+
+@patch("app.api.rag_router.query_rag_pipeline")
+def test_rag_clarification(mock_pipeline, authenticated_client):
+    mock_pipeline.return_value = {
+        "query": "What are the latest risks?",
+        "answer": "The retrieved documents cover multiple companies.",
+        "status": "clarification_needed",
+        "clarification_question": "Which company should I focus on?",
+        "citations": [],
+        "retrieved_context": [],
+    }
+
+    response = authenticated_client.post(
+        "/rag/query",
+        json={"query": "What are the latest risks?"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "clarification_needed"
+    assert response.json()["clarification_question"]
+
+def test_rag_feedback_saves_for_owner(authenticated_client):
+    query_response = authenticated_client.post(
+        "/rag/query",
+        json={"query": "What does SoFi do?"},
+    )
+    assert query_response.status_code == 200
+
+    response_id = query_response.json().get("response_id")
+    assert response_id is not None
+
+    feedback_response = authenticated_client.post(
+        "/rag/feedback",
+        json={
+            "response_id": response_id,
+            "rating": "helpful",
+            "reason": "Clear and cited.",
+        },
+    )
+
+    assert feedback_response.status_code == 200
+    assert feedback_response.json()["status"] == "saved"
+
+def test_rag_feedback_isolated_from_another_user(
+    client,
+    authenticated_client,
+):
+    query_response = authenticated_client.post(
+        "/rag/query",
+        json={"query": "What does SoFi do?"},
+    )
+    response_id = query_response.json()["response_id"]
+
+    client.post("/auth/register", json={
+        "email": "second@example.com",
+        "password": "password123",
+    })
+    login_response = client.post(
+        "/auth/login",
+        data={
+            "username": "second@example.com",
+            "password": "password123",
+        },
+    )
+    token = login_response.json()["access_token"]
+
+    second_response = client.post(
+        "/rag/feedback",
+        json={
+            "response_id": response_id,
+            "rating": "not_helpful",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert second_response.status_code == 404        
