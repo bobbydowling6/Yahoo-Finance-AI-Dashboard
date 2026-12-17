@@ -83,7 +83,7 @@ https://github.com/user-attachments/assets/174fc3fb-d7e4-4cdd-b584-fde92f194b13
 ### 🤖 AI & RAG Pipeline (`/rag`)
 | Method | Endpoint | Description | Auth Required |
 | :--- | :--- | :--- | :---: |
-| `POST` | `/rag/ingest` | Chunk and index `.txt`/`.md` documents in `./docs` into ChromaDB | ✅ |
+| `POST` | `/rag/ingest` | Chunk and index `.txt`/`.md` documents in `backend/docs` into ChromaDB | ✅ |
 | `POST` | `/rag/query` | Perform vector search in ChromaDB & generate answers via Google Gemini | ✅ |
 
 ### 🏥 System Health & Monitoring
@@ -193,7 +193,7 @@ FastAPI Docs (Swagger): http://localhost:8000/docs
 
 **📂 RAG Ingestion & Document Format**
 
-Place structured, factual financial documents (.txt or .md) into the ./docs directory.
+Place structured, factual financial documents (.txt or .md) into the `backend/docs` directory.
 File Naming Convention: Prefix files with ticker symbols for automatic metadata tagging (e.g., AAPL_Q3_2024.txt, NVDA_10K.txt).
 Ingestion Trigger: Navigate to the Document Ingestion tab in Streamlit and click Ingest Files, or send a POST request to /rag/ingest.
 

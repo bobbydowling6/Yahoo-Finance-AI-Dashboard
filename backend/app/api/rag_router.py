@@ -12,6 +12,7 @@ from app.core.security import get_current_user
 from app.schemas.rag_schemas import (
     RAGFeedbackRequest,
     RAGFeedbackResponse,
+    IngestionStatusResponse,
     RAGQueryRequest,
     RAGQueryResponse,
 )
@@ -21,6 +22,18 @@ from app.services.rag_services import (
 )
 
 rag_router = APIRouter(prefix="/rag", tags=["RAG Assistant"])
+
+
+@rag_router.post(
+    "/ingest",
+    response_model=IngestionStatusResponse,
+    status_code=status.HTTP_200_OK,
+)
+def ingest_financial_documents(
+    current_user: User = Depends(get_current_user),
+):
+    chunks_ingested = ingest_documents_from_directory()
+    return {"chunks_ingested": chunks_ingested}
 
 
 @rag_router.post(

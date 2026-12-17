@@ -43,3 +43,7 @@ class RAGFeedbackRequest(BaseModel):
 class RAGFeedbackResponse(BaseModel):
     status: str
     interaction_id: int
+
+
+class IngestionStatusResponse(BaseModel):
+    chunks_ingested: int = Field(..., ge=0)

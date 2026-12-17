@@ -620,7 +620,7 @@ with tab_documents:
     st.header("Vector Store Indexing")
     st.markdown(
         """
-        Place your target financial documents (`.txt` or `.md`) into the `./docs` directory on the server.
+        Place your target financial documents (`.txt` or `.md`) into the `backend/docs` directory in the project.
         
         **Naming convention recommendation:**
         * `NVDA_10K.txt` (Starts with ticker + underscore for automatic metadata labeling)
@@ -628,7 +628,7 @@ with tab_documents:
         """
     )
 
-    if st.button("Ingest Files from `./docs` Directory", type="primary"):
+    if st.button("Ingest Files from `backend/docs` Directory", type="primary"):
         with st.spinner("Indexing documents into ChromaDB..."):
             try:
                 res = requests.post(

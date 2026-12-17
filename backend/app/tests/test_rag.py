@@ -71,6 +71,21 @@ def authenticated_client(client):
 # RAG PIPELINE TEST CASES
 # =====================================================================
 
+@patch("app.api.rag_router.ingest_documents_from_directory", return_value=3)
+def test_rag_ingest_indexes_documents(mock_ingest, authenticated_client):
+    response = authenticated_client.post("/rag/ingest")
+
+    assert response.status_code == 200
+    assert response.json() == {"chunks_ingested": 3}
+    mock_ingest.assert_called_once_with()
+
+
+def test_rag_ingest_requires_authentication(client):
+    response = client.post("/rag/ingest")
+
+    assert response.status_code == 401
+
+
 @patch("app.api.rag_router.query_rag_pipeline")
 def test_9_rag_query_endpoint_success(mock_rag_pipeline, authenticated_client):
     """Test 9: RAG query endpoint returns structured response when pipeline is mocked."""
